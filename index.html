@@ -1186,14 +1186,16 @@ function schPS(t){return t&&t.schedule?pauseSlots(t.schedule.pauses,settingsOf(t
 function eta(t,C){
   const st=settingsOf(t),start=toMin(st.start),per=+st.per||0,o=t.schedule?t.schedule.order:[],out=new Array(o.length).fill(null);
   const done=o.map(x=>{const m=C.byKey[mkey(x)];return m?getRes(m):null});
-  const stamps=done.filter(r=>r&&r.at).map(r=>new Date(r.at)).sort((a,b)=>a-b);
+  /* 実況の計算に使うのは「今日」入力された結果と休憩だけ。前日までの試し入力が残っていても、開始時刻から計算する */
+  const today=new Date().toDateString(),isToday=d=>d&&!isNaN(d)&&d.toDateString()===today;
+  const stamps=done.filter(r=>r&&r.at).map(r=>new Date(r.at)).filter(isToday).sort((a,b)=>a-b);
   const mins=d=>d.getHours()*60+d.getMinutes()+d.getSeconds()/60;
-  const brs=(t.breaks||[]).map(b=>({s:new Date(b.start),e:b.end?new Date(b.end):null,plan:+b.plan||0}));
+  const brs=(t.breaks||[]).map(b=>({s:new Date(b.start),e:b.end?new Date(b.end):null,plan:+b.plan||0})).filter(b=>isToday(b.s)).sort((a,b)=>a.s-b.s);
   const active=brs.find(b=>!b.e),taken=brs.length>0,PZ=((t.schedule&&t.schedule.pauses)||[]).map(p=>({a:+p.after,min:+p.min||0})),planBuf=taken||PZ.length?0:(+st.buffer||0);
   let live=false,base=start,pace=null;
   if(stamps.length||active){const now=new Date();live=true;
     const last=stamps.length?stamps[stamps.length-1]:null;
-    base=last?mins(last)+per:start;if(!last||now.toDateString()===last.toDateString())base=Math.max(base,mins(now));
+    base=last?mins(last)+per:start;base=Math.max(base,mins(now));
     if(active)base=Math.max(base,mins(active.s)+active.plan);
     if(stamps.length>=5){let ms=stamps[stamps.length-1]-stamps[0];
       brs.forEach(b=>{const e=b.e||new Date();const a=Math.max(b.s,stamps[0]),z=Math.min(e,stamps[stamps.length-1]);if(z>a)ms-=z-a});
@@ -1201,8 +1203,9 @@ function eta(t,C){
   if(base==null)return{times:out,end:null,live,pace,active,planBuf};
   /* 予定の休憩：まだ来ていない休憩だけ足す。実際に休憩を取った後（または休憩中）は、その次の休憩から */
   let lastDone=-1;done.forEach((x,i)=>{if(x)lastDone=i});
-  let ahead=live?PZ.filter(p=>p.a>lastDone):PZ;
-  if(live&&ahead.length){const ls=stamps.length?stamps[stamps.length-1]:null;if(active||brs.some(b=>!ls||b.s>ls))ahead=ahead.slice(1)}
+  /* 実際に取った休憩は、取った時点で次に来るはずだった予定の休憩の代わりとみなす（二重に足さない） */
+  const used=new Set();brs.forEach(b=>{let ld=-1;done.forEach((x,i)=>{if(x&&x.at&&new Date(x.at)<b.s)ld=i});const p=PZ.find(q=>!used.has(q)&&q.a>ld);if(p)used.add(p)});
+  const ahead=live?PZ.filter(p=>!used.has(p)&&p.a>lastDone):PZ;
   const pz=i=>ahead.reduce((a,p)=>a+(p.a<=i?p.min:0),0);
   let r=0;o.forEach((x,i)=>{if(done[i])return;out[i]=(live?base+r*per:base+i*per)+pz(i);r++});
   const rem=done.filter(x=>!x).length,pzAll=ahead.reduce((a,p)=>a+p.min,0);
